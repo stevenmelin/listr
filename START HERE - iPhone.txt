@@ -1,0 +1,14 @@
+LISTR ON IPHONE - START HERE
+============================
+
+1. On your iPhone, open Safari and go to:
+      https://stevenmelin.github.io/listr/
+2. Tap the Share button (square with an arrow), then "Add to Home Screen", then "Add".
+3. From now on, open Listr from your Home Screen (not from Safari).
+4. First time: tap "First time? Create account" and make up a password.
+   Every other device: use the same email and password and tap "Sign in".
+
+TIPS
+- Listr updates itself. If you ever see an old version, close Listr fully
+  (swipe it away) and open it again, or tap Settings > Check for update.
+- Adding photos: "Add photos" lets you pick from your Photos or take new ones.

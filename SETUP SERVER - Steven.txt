@@ -1,0 +1,34 @@
+LISTR SERVER SETUP (Steven, one time, about 5 minutes)
+======================================================
+The database, photo storage and the AI function are already set up in your
+Supabase project "Listr". Three things only you can do:
+
+1. CLAUDE API KEY
+   a. Go to https://console.anthropic.com, add a few dollars of credit
+      (Settings > Billing), then Settings > API Keys > Create Key. Copy it.
+   b. Go to https://supabase.com/dashboard, open the Listr project.
+   c. Left menu: Edge Functions > Secrets. Add a secret:
+        Name:  ANTHROPIC_API_KEY
+        Value: (paste the key)
+      Click Save. The key never goes into the app or onto anyone's phone.
+
+2. TURN OFF EMAIL CONFIRMATION
+   Left menu: Authentication > Sign In / Providers > Email.
+   Turn OFF "Confirm email" and click Save.
+   (Otherwise new accounts wait for a confirmation email that Supabase's free
+   email sender won't deliver to most addresses.)
+
+3. APPROVE WHO CAN USE THE AI
+   Only approved emails can write listings (it runs on your API key).
+   Left menu: Table Editor > allowed_emails > Insert row.
+   Type the email in lowercase. Add yours and your wife's.
+   Anyone else who signs up can't use the AI.
+
+OPTIONAL
+- Change the AI model: Edge Functions > Secrets, add LISTR_MODEL
+  (default is claude-sonnet-5-5).
+- Safety limit: 150 listings per person per 24 hours.
+- Usage: Settings in the app shows listings written in the last 30 days.
+  Costs show in the Claude Console under Usage.
+- Free Supabase projects pause after a week with no use. If Listr says it
+  can't connect, open the project at supabase.com and click "Restore project".
