@@ -30,6 +30,11 @@ export async function signIn(email: string, password: string, create: boolean): 
 }
 export async function signOut() { must(await sb.auth.signOut(), 'Sign out failed'); }
 export async function isAllowed(): Promise<boolean> { return must(await sb.rpc('is_allowed'), 'Could not check approval') === true; }
+export async function isAdmin(): Promise<boolean> { return must(await sb.rpc('is_admin'), 'Could not check admin access') === true; }
+/** Admin only: give an approved account a new password (Supabase's free email can't send reset emails). */
+export async function adminSetPassword(email: string, password: string): Promise<void> {
+  must(await sb.rpc('admin_set_password', { target_email: email.trim().toLowerCase(), new_password: password }), 'Could not reset the password');
+}
 export function closingLine(s: Session | null): string {
   const v = s?.user.user_metadata?.closing;
   return typeof v === 'string' ? v : '';

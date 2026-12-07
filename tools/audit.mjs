@@ -139,6 +139,13 @@ for (const f of files.filter((f) => !f.startsWith('node_modules') && /\.(ts|tsx|
 check(/sb_publishable_/.test(r('src/config.ts')), 'config.ts must use the publishable key');
 check(/fixes swapped prices|cleanListing/.test(r('tests/listing.test.ts')), 'tests for the AI output cleanup are missing');
 
+// 12a. Sign-in works with iPhone Passwords / Keychain, and forgotten passwords have a way out
+const signin = r('src/components/SignIn.tsx');
+check(/autoComplete="username"/.test(signin) && /autoComplete="current-password"/.test(signin), 'sign-in fields need autocomplete username/current-password so iPhone can fill saved passwords');
+check(/Forgot your password\?/.test(signin), 'sign-in screen must say what to do about a forgotten password');
+check(/admin_set_password/.test(api) && /create or replace function public\.admin_set_password/.test(sql) && /if not public\.is_admin\(\)/.test(sql), 'admin password reset must exist and check is_admin()');
+check(/adminSetPassword/.test(r('src/components/Settings.tsx')), 'admin password reset is not reachable in Settings');
+
 // 12. iPhone web app
 check(r('index.html').includes('manifest.webmanifest') && existsSync(join(ROOT, 'public/manifest.webmanifest')), 'web app manifest not linked');
 check(r('index.html').includes('apple-touch-icon') && existsSync(join(ROOT, 'public/apple-touch-icon.png')), 'Home Screen icon missing');

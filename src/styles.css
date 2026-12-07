@@ -144,6 +144,8 @@ label { display: block; font-size: 14px; color: var(--muted); }
 .signin h1 { font-size: 34px; margin: 12px 0 4px; letter-spacing: -0.03em; }
 .signin form { text-align: left; margin: 24px 0 14px; display: grid; gap: 12px; }
 .signin label input { margin-top: 4px; }
+.signin label.check { display: flex; align-items: center; gap: 8px; }
+.signin label.check input { width: auto; margin: 0; }
 
 /* bottom tabs */
 .tabs {

@@ -103,3 +103,43 @@ grant usage, select on sequence public.generations_id_seq to authenticated;
 revoke all on table public.allowed_emails from anon, authenticated;
 revoke all on table public.listings from anon;
 revoke all on table public.generations from anon;
+
+-- Admins (Steven) can set a new password for an approved account from Listr > Settings.
+-- Needed because Supabase's free email sender can't deliver password-reset emails.
+alter table public.allowed_emails add column if not exists is_admin boolean not null default false;
+update public.allowed_emails set is_admin = true where email = 'steven@stevenmelin.com';
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.allowed_emails where is_admin and email = lower(coalesce(auth.jwt() ->> 'email', '')));
+$$;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+
+create or replace function public.admin_set_password(target_email text, new_password text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  t text := lower(trim(target_email));
+  n int;
+begin
+  if not public.is_admin() then raise exception 'Only an admin can reset passwords.'; end if;
+  if length(coalesce(new_password, '')) < 8 then raise exception 'The new password must be at least 8 characters.'; end if;
+  if not exists (select 1 from public.allowed_emails where email = t) then raise exception '% is not an approved Listr account.', t; end if;
+  update auth.users
+     set encrypted_password = extensions.crypt(new_password, extensions.gen_salt('bf')), updated_at = now()
+   where lower(email) = t;
+  get diagnostics n = row_count;
+  if n = 0 then raise exception 'No Listr account exists yet for %. They need to tap "Create account" first.', t; end if;
+end;
+$$;
+revoke all on function public.admin_set_password(text, text) from public, anon;
+grant execute on function public.admin_set_password(text, text) to authenticated;

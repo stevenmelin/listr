@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { APP_VERSION, WEB_APP_URL } from '../config.ts';
-import { closingLine, saveClosingLine, signOut, usageLast30Days } from '../lib/api.ts';
+import { adminSetPassword, closingLine, isAdmin, saveClosingLine, signOut, usageLast30Days } from '../lib/api.ts';
 import { errText } from '../lib/format.ts';
 import { isDesktopApp, toast } from '../lib/ui.ts';
 
@@ -11,7 +11,25 @@ export default function Settings({ session, allowed }: { session: Session; allow
   const [usage, setUsage] = useState<number | null>(null);
   const [err, setErr] = useState('');
 
-  useEffect(() => { usageLast30Days().then(setUsage).catch((e) => setErr(errText(e))); }, []);
+  const [admin, setAdmin] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetPw, setResetPw] = useState('');
+  const [resetting, setResetting] = useState(false);
+  const [resetMsg, setResetMsg] = useState('');
+
+  useEffect(() => {
+    usageLast30Days().then(setUsage).catch((e) => setErr(errText(e)));
+    isAdmin().then(setAdmin).catch((e) => setErr(errText(e)));
+  }, []);
+
+  const reset = async () => {
+    setResetting(true); setResetMsg(''); setErr('');
+    try {
+      await adminSetPassword(resetEmail, resetPw);
+      setResetMsg(`New password set for ${resetEmail.trim().toLowerCase()}. They can sign in with it now.`);
+      setResetPw('');
+    } catch (e) { setErr(errText(e)); } finally { setResetting(false); }
+  };
 
   const save = async () => {
     setSaving(true); setErr('');
@@ -34,6 +52,17 @@ export default function Settings({ session, allowed }: { session: Session; allow
         {usage !== null && <p className="muted small">Listings written or updated in the last 30 days: {usage}</p>}
         <button className="ghost" onClick={() => signOut().catch((e) => setErr(errText(e)))}>Sign out</button>
       </section>
+
+      {admin && (
+        <section className="card">
+          <div className="section-head"><span>Reset a password</span><span className="muted small">admin</span></div>
+          <p className="muted small">For an approved account that forgot its password.</p>
+          <input type="email" autoCapitalize="none" autoComplete="off" placeholder="Their email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} />
+          <input type="text" autoCapitalize="none" autoComplete="off" placeholder="New password (8+ characters)" value={resetPw} onChange={(e) => setResetPw(e.target.value)} style={{ marginTop: 8 }} />
+          <button className="primary" disabled={resetting || !resetEmail.trim() || resetPw.length < 8} onClick={() => void reset()}>{resetting ? 'Setting…' : 'Set new password'}</button>
+          {resetMsg && <p className="muted small">{resetMsg}</p>}
+        </section>
+      )}
 
       <section className="card">
         <div className="section-head"><span>About</span></div>
