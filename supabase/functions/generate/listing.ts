@@ -5,7 +5,6 @@ export const VINTED_CONDITIONS = ['New with tags', 'New without tags', 'Very goo
 export const KINDS = ['clothing', 'book', 'other'] as const;
 export type Kind = (typeof KINDS)[number];
 export const MAX_IMAGES = 8;
-export const MAX_IMAGE_B64 = 1_800_000; // ~1.3 MB per photo after the app shrinks it
 export const DAILY_LIMIT = 150;
 
 export interface ImageIn { media_type: string; data: string }
@@ -17,9 +16,18 @@ export interface Listing {
   kind: Kind; title: string; description: string; details: Details;
   price_low: number | null; price_high: number | null; price_note: string; checks: string[];
 }
-export interface CreateReq { mode: 'create'; images: ImageIn[]; kind: Kind | 'auto'; notes: string; closing: string }
-export interface ReviseReq { mode: 'revise'; current: Listing; instruction: string; notes: string; closing: string; images: ImageIn[] }
+// The app saves the listing and its photos first, then asks the server to write it. The server reads the
+// photos and the listing from the database and writes the result back, so it finishes even if the phone
+// switches apps or reloads in the meantime.
+export interface CreateReq { mode: 'create'; listing_id: string; kind: Kind | 'auto'; closing: string }
+export interface ReviseReq { mode: 'revise'; listing_id: string; instruction: string; closing: string }
 export type GenReq = CreateReq | ReviseReq;
+export const GEN_STATES = ['uploading', 'working', 'done', 'error'] as const;
+export type GenState = (typeof GEN_STATES)[number];
+export const STALE_WORKING_MS = 3 * 60 * 1000; // a write that hasn't finished in 3 minutes is treated as failed
+
+/** Where the full-quality copy of a saved photo lives (deleted once the listing has been written). */
+export const fullPhotoPath = (thumbPath: string) => thumbPath.replace(/\/([^/]+)$/, '/full/$1');
 
 const STYLE = `You write Vinted listings for a seller in the United States (prices in US dollars). She mostly sells women's clothing and books.
 
@@ -125,50 +133,38 @@ export function validateRequest(body: unknown): GenReq {
     if (v.length > max) throw new Error(`${name} is too long (${v.length} characters, limit ${max}).`);
     return v;
   };
-  const images = (v: unknown): ImageIn[] => {
-    if (v === undefined) return [];
-    if (!Array.isArray(v)) throw new Error('images must be a list.');
-    if (v.length > MAX_IMAGES) throw new Error(`Too many photos (${v.length}). The limit is ${MAX_IMAGES}.`);
-    return v.map((im, i) => {
-      const o = im as Record<string, unknown>;
-      if (!o || typeof o.data !== 'string' || typeof o.media_type !== 'string') throw new Error(`Photo ${i + 1} is malformed.`);
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(o.media_type)) throw new Error(`Photo ${i + 1} has unsupported type ${o.media_type}.`);
-      if (o.data.length > MAX_IMAGE_B64) throw new Error(`Photo ${i + 1} is too large after shrinking (${o.data.length} bytes).`);
-      return { media_type: o.media_type, data: o.data };
-    });
-  };
-  const notes = str(b.notes, 2000, 'Notes');
+  const id = str(b.listing_id, 64, 'listing_id');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Missing or malformed listing_id.');
   const closing = str(b.closing, 500, 'Closing line');
   if (b.mode === 'create') {
-    const imgs = images(b.images);
-    if (!imgs.length) throw new Error('Add at least one photo.');
     const kind = b.kind === undefined ? 'auto' : b.kind;
     if (kind !== 'auto' && !KINDS.includes(kind as Kind)) throw new Error(`Unknown item type "${String(kind)}".`);
-    return { mode: 'create', images: imgs, kind: kind as Kind | 'auto', notes, closing };
+    return { mode: 'create', listing_id: id, kind: kind as Kind | 'auto', closing };
   }
   if (b.mode === 'revise') {
     const instruction = str(b.instruction, 1000, 'Change request').trim();
     if (!instruction) throw new Error('Say what to change.');
-    if (!b.current || typeof b.current !== 'object') throw new Error('Missing the listing to change.');
-    return { mode: 'revise', current: cleanListing(b.current), instruction, notes, closing, images: images(b.images) };
+    return { mode: 'revise', listing_id: id, instruction, closing };
   }
   throw new Error(`Unknown mode "${String(b.mode)}".`);
 }
 
 type Block = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 
-export function userContent(req: GenReq): Block[] {
-  const pics: Block[] = req.images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.media_type, data: im.data } }));
-  const notes = req.notes.trim() ? `Seller's notes (these override the photos): ${req.notes.trim()}` : 'Seller\'s notes: none.';
+export function userContent(req: GenReq, images: ImageIn[], notes: string, current: Listing): Block[] {
+  if (!images.length && req.mode === 'create') throw new Error('This listing has no saved photos. Add at least one photo.');
+  if (images.length > MAX_IMAGES) images = images.slice(0, MAX_IMAGES);
+  const pics: Block[] = images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.media_type, data: im.data } }));
+  const n = notes.trim() ? `Seller's notes (these override the photos): ${notes.trim()}` : 'Seller\'s notes: none.';
   if (req.mode === 'create') {
     const kind = req.kind === 'auto' ? 'Work out whether this is clothing, a book, or something else.' : `This item is: ${req.kind}.`;
-    return [...pics, { type: 'text', text: `Write the Vinted listing for the item in ${req.images.length === 1 ? 'this photo' : `these ${req.images.length} photos`}. ${kind}\n${notes}` }];
+    return [...pics, { type: 'text', text: `Write the Vinted listing for the item in ${images.length === 1 ? 'this photo' : `these ${images.length} photos`}. ${kind}\n${n}` }];
   }
   return [
     ...pics,
     {
       type: 'text',
-      text: `Here is the current listing:\n${JSON.stringify(req.current, null, 2)}\n\n${notes}\n\nChange it as follows, keeping everything else the same unless the change requires it: ${req.instruction}`,
+      text: `Here is the current listing:\n${JSON.stringify(current, null, 2)}\n\n${n}\n\nChange it as follows, keeping everything else the same unless the change requires it: ${req.instruction}`,
     },
   ];
 }

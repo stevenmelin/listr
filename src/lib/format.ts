@@ -1,5 +1,6 @@
 // Pure helpers (no browser APIs) so the tests can run them in Node.
-import type { Details, Kind, Listing } from '../../supabase/functions/generate/listing.ts';
+import type { Details, GenState, Kind, Listing } from '../../supabase/functions/generate/listing.ts';
+import { STALE_WORKING_MS } from '../../supabase/functions/generate/listing.ts';
 
 export type Status = 'draft' | 'listed' | 'sold';
 
@@ -11,6 +12,23 @@ export interface ListingRow extends Listing {
   notes: string;
   status: Status;
   photo_paths: string[];
+  gen_state: GenState;
+  gen_error: string;
+  gen_started_at: string | null;
+  gen_request: { mode?: 'create' | 'revise'; kind?: Kind | 'auto'; instruction?: string };
+}
+
+export type Phase = 'busy' | 'done' | 'error' | 'interrupted' | 'stuck';
+/**
+ * What the listing screen should show. 'interrupted' = the photos never finished saving (app closed mid-upload);
+ * 'stuck' = the server has been "working" far longer than it ever takes.
+ */
+export function phaseOf(r: Pick<ListingRow, 'gen_state' | 'gen_started_at' | 'updated_at'>, uploadingHere: boolean, now = Date.now()): Phase {
+  if (r.gen_state === 'done') return 'done';
+  if (r.gen_state === 'error') return 'error';
+  if (r.gen_state === 'uploading') return uploadingHere || now - Date.parse(r.updated_at) < 90_000 ? 'busy' : 'interrupted';
+  const started = r.gen_started_at ? Date.parse(r.gen_started_at) : 0;
+  return now - started < STALE_WORKING_MS ? 'busy' : 'stuck';
 }
 
 export interface DetailRow { key: keyof Details; label: string; value: string }

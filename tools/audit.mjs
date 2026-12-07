@@ -109,7 +109,7 @@ for (const m of new Set([...api.matchAll(/\.rpc\('(\w+)'/g), ...fn.matchAll(/\.r
 const listingsDef = sql.slice(sql.indexOf('public.listings ('), sql.indexOf(');', sql.indexOf('public.listings (')));
 const cols = (api.match(/const COLS = '([^']+)'/) || [])[1]?.split(',') ?? [];
 check(cols.length > 5, 'api.ts: COLS list not found');
-for (const c of cols) check(new RegExp(`\\n\\s+${c}\\s`).test(listingsDef), `schema.sql: listings.${c} is read by the app but the column does not exist`);
+for (const c of cols) check(new RegExp(`\\n\\s+${c}\\s`).test(listingsDef) || new RegExp(`alter table public\\.listings add column if not exists ${c}\\s`).test(sql), `schema.sql: listings.${c} is read by the app but the column does not exist`);
 const patchKeys = ((api.match(/ListingPatch = Partial<Pick<ListingRow, ([^>]+)>>/) || [])[1] ?? '').match(/'(\w+)'/g)?.map((s) => s.slice(1, -1)) ?? [];
 check(patchKeys.length > 5, 'api.ts: ListingPatch keys not found');
 for (const c of patchKeys) check(cols.includes(c), `ListingPatch.${c} is not in COLS`);
@@ -152,13 +152,33 @@ check(r('index.html').includes('apple-touch-icon') && existsSync(join(ROOT, 'pub
 check(r('public/sw.js').includes('__LISTR_FILES__') && r('vite.config.ts').includes('__LISTR_FILES__'), 'service worker file list is not injected at build');
 check(r('src/main.tsx').includes('serviceWorker.register'), 'service worker is never registered');
 check(/--base=\/listr\//.test(pkg.scripts['build:web']) && r('src/config.ts').includes("'https://stevenmelin.github.io/listr/'"), 'web build base path and WEB_APP_URL disagree');
+check(/\.list \{[^}]*grid-template-columns: minmax\(0, 1fr\)/.test(r('src/styles.css')), 'history list must not grow wider than the screen (long titles push the status badge off-screen)');
 check(/font-size: 16px/.test(r('src/styles.css')), 'inputs must be 16px or iPhone zooms in on every tap');
 check(/accept="image\/\*" multiple/.test(r('src/components/NewListing.tsx')), 'photo picker must allow several photos');
+const lv = r('src/components/ListingView.tsx');
+check(/accept="image\/\*" multiple/.test(lv) && /addPhotos\(/.test(lv) && /removePhoto\(/.test(lv), 'a saved listing must let you add and remove photos');
+check(/loadImages\(db, row\.photo_paths\)/.test(fn), 'the server must read ALL of the listing\'s saved photos (including ones added later)');
+check(/download\(fullPhotoPath\(p\)\)/.test(fn) && /upload\(fullPhotoPath\(path\), photos\[i\]\.full/.test(api), 'full-quality photo copies must be uploaded and preferred by the server');
+
+// 11b. Writing survives switching apps: server works in the background and records progress on the listing
+check(/EdgeRuntime\.waitUntil\(job\)/.test(fn) && /json\(\{ status: 'started' \}, 202\)/.test(fn), 'the server must answer right away and keep writing in the background');
+check(/gen_state: 'done'/.test(fn) && /gen_state: 'error', gen_error: msg\(e\)/.test(fn), 'the server must record success and the real failure on the listing');
+check(/STALE_WORKING_MS/.test(fn) && /'already-working'/.test(fn), 'a second request while writing must not start a duplicate');
+check(!/images: photos\.map/.test(api) && !/images:/.test(r('src/lib/jobs.ts')), 'the app must not send photos in the write request (the server reads them from storage)');
+const app = r('src/App.tsx');
+check(/OPEN_KEY/.test(app) && /localStorage\.setItem\(OPEN_KEY/.test(app), 'the open listing must be remembered so it reopens after iPhone reloads the app');
+check(/visibilitychange/.test(lv) && /getListing\(row\.id\)/.test(lv) && /setInterval/.test(lv), 'the listing screen must keep checking on a listing being written, and re-check when the app comes back');
+check(/ConnectionLost/.test(r('src/lib/jobs.ts')) && /getListing\(row\.id\)/.test(r('src/lib/jobs.ts')), 'a dropped connection must check whether the server got the request before reporting failure');
+check(/void runCreate\(/.test(r('src/components/NewListing.tsx')) && /from '\.\.\/lib\/jobs\.ts'/.test(r('src/components/NewListing.tsx')), 'new listings must be started by the job runner (outside the screen) so leaving the screen doesn\'t cancel it');
+check(/Try again/.test(lv) && /retry\(\)/.test(lv), 'a failed or interrupted write must offer Try again');
+check(/MAX_IMAGES - row\.photo_paths\.length/.test(lv), 'adding photos to a listing must respect the photo limit');
+check(/photo_paths: \[\.\.\.row\.photo_paths, \.\.\.paths\]/.test(api), 'added photos must be appended to the listing, not replace it');
 
 // 13. Workflow
 const wf = r('.github/workflows/build.yml');
 for (const m of wf.matchAll(/"((?:mac|windows)\/[^"]+\.(?:command|bat))"/g)) check(existsSync(join(ROOT, m[1])), `workflow references missing ${m[1]}`);
 check(/node tools\/audit\.mjs/.test(wf), 'workflow must run the static audit');
+check(/deno check supabase\/functions\/generate\/index\.ts/.test(wf), 'workflow must type-check the server function with deno');
 check(!/upload-artifact|upload-pages-artifact/.test(wf), 'workflow must not use Actions artifacts (account storage quota) - upload to the release instead');
 check(/gh release upload[^\n]*Windows-Setup\.exe/.test(wf) && /gh release upload[^\n]*Mac\.dmg/.test(wf), 'workflow must attach both installers to the release');
 check(/push -qf [^\n]*gh-pages/.test(wf) && /npm run build:web/.test(wf), 'workflow must publish the iPhone web app to gh-pages');

@@ -33,6 +33,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - uses: denoland/setup-deno@v2
+        with: { deno-version: v2.x }
+      - name: Type-check the server function
+        run: deno check supabase/functions/generate/index.ts
       - name: Build iPhone web app
         run: npm run build:web
       - name: Publish iPhone web app (gh-pages branch)

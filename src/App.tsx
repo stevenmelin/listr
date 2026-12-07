@@ -11,6 +11,8 @@ import History from './components/History.tsx';
 import Settings from './components/Settings.tsx';
 
 type Tab = 'new' | 'history' | 'settings';
+const OPEN_KEY = 'listr.openListing'; // reopen the same listing if iPhone reloads the app while you were away
+const savedOpen = () => { try { return localStorage.getItem(OPEN_KEY) || ''; } catch { return ''; } };
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -20,7 +22,12 @@ export default function App() {
   const [listings, setListings] = useState<ListingRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState('');
-  const [open, setOpen] = useState<{ id: string; photos: Photo[] } | null>(null);
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  const [open, setOpen] = useState<{ id: string; photos: Photo[] } | null>(() => (savedOpen() ? { id: savedOpen(), photos: [] } : null));
+  useEffect(() => {
+    try { if (open) localStorage.setItem(OPEN_KEY, open.id); else localStorage.removeItem(OPEN_KEY); }
+    catch (e) { console.error('Could not remember the open listing:', e); }
+  }, [open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [toasts, setToasts] = useState<Array<{ id: number; msg: string; kind: 'ok' | 'err' }>>([]);
   const toastId = useRef(0);
 
@@ -44,11 +51,11 @@ export default function App() {
   const uid = session?.user.id;
   const reload = useCallback(async () => {
     setLoading(true); setLoadErr('');
-    try { setListings(await loadListings()); } catch (e) { setLoadErr(errText(e)); } finally { setLoading(false); }
+    try { setListings(await loadListings()); setLoadedOnce(true); } catch (e) { setLoadErr(errText(e)); } finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
-    if (!uid) { setListings([]); setAllowed(null); setOpen(null); return; }
+    if (!uid) { setListings([]); setAllowed(null); return; }
     void reload();
     isAllowed().then(setAllowed).catch((e) => setAllowErr(errText(e)));
   }, [uid, reload]);
@@ -59,6 +66,11 @@ export default function App() {
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [uid, reload]);
+
+  // A remembered listing that no longer exists (deleted on another device) shouldn't stay open
+  useEffect(() => {
+    if (open && loadedOnce && !listings.some((l) => l.id === open.id)) setOpen(null);
+  }, [loadedOnce, listings]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (session === undefined) return <div className="boot">Loading…</div>;
   if (!session) return <><SignIn />{loadErr && <div className="error">{loadErr}</div>}</>;
@@ -74,7 +86,7 @@ export default function App() {
         )}
         {allowErr && <div className="error banner">{allowErr}</div>}
         <div hidden={!!openRow || tab !== 'new'}>
-          <NewListing closing={closingLine(session)} onCreated={(row, photos) => { upsert(row); setOpen({ id: row.id, photos }); }} />
+          <NewListing closing={closingLine(session)} onCreated={(row, photos) => { upsert(row); setOpen({ id: row.id, photos }); }} onRow={upsert} />
         </div>
         {openRow ? (
           <ListingView

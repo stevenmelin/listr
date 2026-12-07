@@ -1,7 +1,7 @@
 {
   "name": "listr",
   "productName": "Listr",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Photos in, Vinted title and description out. iPhone, Mac and Windows.",
   "author": "Steven Melin",
   "private": true,

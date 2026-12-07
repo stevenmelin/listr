@@ -143,3 +143,9 @@ end;
 $$;
 revoke all on function public.admin_set_password(text, text) from public, anon;
 grant execute on function public.admin_set_password(text, text) to authenticated;
+
+-- Background writing: the server records progress on the listing itself, so the app can switch away and come back.
+alter table public.listings add column if not exists gen_state text not null default 'done' check (gen_state in ('uploading', 'working', 'done', 'error'));
+alter table public.listings add column if not exists gen_error text not null default '';
+alter table public.listings add column if not exists gen_started_at timestamptz;
+alter table public.listings add column if not exists gen_request jsonb not null default '{}'::jsonb;

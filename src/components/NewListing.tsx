@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Kind } from '../../supabase/functions/generate/listing.ts';
 import { MAX_IMAGES } from '../../supabase/functions/generate/listing.ts';
-import { createListing, generateListing, uploadPhotos } from '../lib/api.ts';
+import { createDraft } from '../lib/api.ts';
+import { runCreate } from '../lib/jobs.ts';
 import { errText, type ListingRow } from '../lib/format.ts';
 import { imageFiles, preparePhoto, type Photo } from '../lib/images.ts';
-import { toast, useEstimatedProgress } from '../lib/ui.ts';
+import { toast } from '../lib/ui.ts';
 import ProgressBar from './ProgressBar.tsx';
 
 const KIND_CHOICES: Array<[Kind | 'auto', string]> = [['auto', 'Auto'], ['clothing', 'Clothing'], ['book', 'Book'], ['other', 'Other']];
 const NOTE_CHIPS = ['New with tags', 'New without tags', 'Worn once', 'Excellent condition', 'Size ', 'Small flaw: '];
 
-interface Props { closing: string; onCreated: (row: ListingRow, photos: Photo[]) => void }
+interface Props { closing: string; onCreated: (row: ListingRow, photos: Photo[]) => void; onRow: (row: ListingRow) => void }
 
-export default function NewListing({ closing, onCreated }: Props) {
+export default function NewListing({ closing, onCreated, onRow }: Props) {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [kind, setKind] = useState<Kind | 'auto'>('auto');
   const [notes, setNotes] = useState('');
@@ -22,7 +23,6 @@ export default function NewListing({ closing, onCreated }: Props) {
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
-  const aiProgress = useEstimatedProgress(working, 18);
 
   const addFiles = async (files: File[]) => {
     if (!files.length) return;
@@ -67,12 +67,13 @@ export default function NewListing({ closing, onCreated }: Props) {
     if (!photos.length) { setErr('Add at least one photo first.'); return; }
     setWorking(true); setErr('');
     try {
-      const listing = await generateListing(photos, kind, { notes, closing });
-      let row = await createListing(listing, notes);
-      try { row = await uploadPhotos(row, photos); }
-      catch (e) { toast(`Listing saved, but the photos weren't: ${errText(e)}`, 'err'); }
-      onCreated(row, photos);
+      // Save an empty listing first and open it; the photos upload and the server writes it from there,
+      // so switching apps or leaving this screen doesn't lose anything.
+      const row = await createDraft(kind, notes);
+      const ps = photos, k = kind;
+      onCreated(row, ps);
       setPhotos([]); setNotes(''); setKind('auto');
+      void runCreate(row, ps, k, closing, onRow);
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -111,7 +112,8 @@ export default function NewListing({ closing, onCreated }: Props) {
           onChange={(e) => { const fs = imageFiles(e.target.files); e.target.value = ''; void addFiles(fs); }}
         />
         {preparing && <ProgressBar value={preparing.done / preparing.total} label={`Preparing photos ${preparing.done}/${preparing.total}`} />}
-        <p className="muted small desktop-only">Tip: drag photos here, or paste with Ctrl/Cmd+V.</p>
+        <p className="muted small">Tip: tap Add photos, choose <b>Photo Library</b>, and tap several photos to add them all at once. You can also add more any time later.</p>
+        <p className="muted small desktop-only">On a computer: drag photos here, or paste with Ctrl/Cmd+V.</p>
       </section>
 
       <section className="card">
@@ -136,9 +138,8 @@ export default function NewListing({ closing, onCreated }: Props) {
       </section>
 
       {err && <div className="error">{err}</div>}
-      {working && <ProgressBar value={aiProgress} label={aiProgress < 0.15 ? 'Sending photos…' : 'Writing your listing…'} />}
       <button className="primary big sticky" onClick={() => void generate()} disabled={working || !!preparing || !photos.length}>
-        {working ? 'Writing…' : '✨ Write my listing'}
+        {working ? 'Starting…' : '✨ Write my listing'}
       </button>
     </div>
   );

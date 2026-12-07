@@ -1,16 +1,16 @@
-// Shrinks photos on the device before they go anywhere: a medium copy for Claude to read, and a small
-// copy kept with the listing history.
+// Shrinks photos on the device before they go anywhere: a full-quality copy for Claude to read (deleted once
+// the listing is written) and a smaller copy kept with the listing (also used when updating it later).
 
 export interface Photo {
   id: string;
   name: string;
   preview: string;      // object URL for showing on screen
-  ai: { media_type: 'image/jpeg'; data: string }; // base64, long edge <= AI_EDGE
+  full: Blob;           // JPEG, long edge <= AI_EDGE
   thumb: Blob;          // JPEG, long edge <= THUMB_EDGE
 }
 
 const AI_EDGE = 1568;   // Claude reads images up to about this size; bigger just costs more
-const THUMB_EDGE = 640;
+const THUMB_EDGE = 1024; // big enough that Claude can still read tags when updating a saved listing
 
 async function decode(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
@@ -53,15 +53,16 @@ function toBlob(c: HTMLCanvasElement, q: number): Promise<Blob> {
 let seq = 0;
 export async function preparePhoto(file: File): Promise<Photo> {
   const img = await decode(file);
+  const big = draw(img, AI_EDGE);
   let quality = 0.85;
-  let ai = draw(img, AI_EDGE).toDataURL('image/jpeg', quality);
-  while (ai.length > 1_600_000 && quality > 0.5) { quality -= 0.1; ai = draw(img, AI_EDGE).toDataURL('image/jpeg', quality); }
+  let full = await toBlob(big, quality);
+  while (full.size > 1_200_000 && quality > 0.5) { quality -= 0.1; full = await toBlob(big, quality); }
   const thumb = await toBlob(draw(img, THUMB_EDGE), 0.8);
   return {
     id: `p${Date.now()}-${seq++}`,
     name: file.name,
     preview: URL.createObjectURL(thumb),
-    ai: { media_type: 'image/jpeg', data: ai.slice(ai.indexOf(',') + 1) },
+    full,
     thumb,
   };
 }

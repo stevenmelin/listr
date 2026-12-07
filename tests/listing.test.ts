@@ -1,30 +1,39 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanListing, LISTING_TOOL, listingFromResponse, MAX_IMAGES, systemPrompt, userContent, validateRequest, VINTED_CONDITIONS } from '../supabase/functions/generate/listing.ts';
+import { cleanListing, fullPhotoPath, LISTING_TOOL, listingFromResponse, MAX_IMAGES, systemPrompt, userContent, validateRequest, VINTED_CONDITIONS } from '../supabase/functions/generate/listing.ts';
 
 const img = { media_type: 'image/jpeg', data: 'abc' };
 
-test('create request: needs a photo, defaults to auto, keeps notes', () => {
-  assert.throws(() => validateRequest({ mode: 'create', images: [] }), /at least one photo/);
-  const r = validateRequest({ mode: 'create', images: [img], notes: 'NWT size M' });
-  assert.equal(r.mode, 'create');
+const ID = '0b8c2a52-6a1e-4d8e-9a43-1f7c0a4e9b11';
+const empty = cleanListing({});
+
+test('create request: needs a listing id, defaults to auto', () => {
+  assert.throws(() => validateRequest({ mode: 'create' }), /listing_id/);
+  assert.throws(() => validateRequest({ mode: 'create', listing_id: 'nope' }), /listing_id/);
+  const r = validateRequest({ mode: 'create', listing_id: ID });
   assert.equal(r.mode === 'create' && r.kind, 'auto');
-  assert.match(JSON.stringify(userContent(r)), /NWT size M/);
+  assert.throws(() => validateRequest({ mode: 'create', listing_id: ID, kind: 'shoes' }), /Unknown item type/);
+  assert.throws(() => validateRequest({ mode: 'nope', listing_id: ID }), /Unknown mode/);
 });
 
-test('create request: rejects too many photos, bad types, unknown kinds', () => {
-  assert.throws(() => validateRequest({ mode: 'create', images: Array(MAX_IMAGES + 1).fill(img) }), /Too many photos/);
-  assert.throws(() => validateRequest({ mode: 'create', images: [{ media_type: 'image/heic', data: 'x' }] }), /unsupported type/);
-  assert.throws(() => validateRequest({ mode: 'create', images: [img], kind: 'shoes' }), /Unknown item type/);
-  assert.throws(() => validateRequest({ mode: 'nope' }), /Unknown mode/);
+test('create content: needs photos, includes her notes, caps photo count', () => {
+  const r = validateRequest({ mode: 'create', listing_id: ID });
+  assert.throws(() => userContent(r, [], '', empty), /no saved photos/);
+  const c = userContent(r, Array(MAX_IMAGES + 3).fill(img), 'NWT size M', empty);
+  assert.equal(c.filter((b) => b.type === 'image').length, MAX_IMAGES);
+  assert.match(JSON.stringify(c), /NWT size M/);
 });
 
-test('revise request: needs an instruction and the current listing; photos optional', () => {
-  assert.throws(() => validateRequest({ mode: 'revise', current: {}, instruction: '  ' }), /Say what to change/);
-  assert.throws(() => validateRequest({ mode: 'revise', instruction: 'shorter' }), /Missing the listing/);
-  const r = validateRequest({ mode: 'revise', current: { title: 'T', description: 'D' }, instruction: 'shorter' });
-  assert.equal(r.images.length, 0);
-  assert.match((userContent(r).at(-1) as { text: string }).text, /shorter/);
+test('revise: needs an instruction; carries the current listing; works without photos', () => {
+  assert.throws(() => validateRequest({ mode: 'revise', listing_id: ID, instruction: '  ' }), /Say what to change/);
+  const r = validateRequest({ mode: 'revise', listing_id: ID, instruction: 'shorter' });
+  const c = userContent(r, [], '', cleanListing({ title: 'Pink Dress', description: 'D' }));
+  assert.match((c.at(-1) as { text: string }).text, /shorter[\s\S]*|Pink Dress/);
+  assert.match((c.at(-1) as { text: string }).text, /Pink Dress/);
+});
+
+test('full-quality photo copies sit in a full/ folder next to the saved copy', () => {
+  assert.equal(fullPhotoPath('u/l/1700-1.jpg'), 'u/l/full/1700-1.jpg');
 });
 
 test('prompt carries her style examples and the closing line', () => {

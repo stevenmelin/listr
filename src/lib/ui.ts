@@ -31,17 +31,17 @@ export async function copyText(text: string, label = 'Copied'): Promise<void> {
 }
 
 /** Animated progress for work whose length we can only estimate (the AI call). */
-export function useEstimatedProgress(running: boolean, seconds: number) {
+export function useEstimatedProgress(running: boolean, seconds: number, startedAt?: number) {
   const [p, setP] = useState(0);
   useEffect(() => {
     if (!running) { setP(0); return; }
-    const t0 = Date.now();
+    const t0 = startedAt && startedAt <= Date.now() ? startedAt : Date.now();
     const id = setInterval(() => {
       const t = (Date.now() - t0) / 1000;
       setP(Math.min(0.97, 1 - Math.exp(-t / (seconds / 2.3)))); // ~90% at the estimate, then creeps
     }, 150);
     return () => clearInterval(id);
-  }, [running, seconds]);
+  }, [running, seconds, startedAt]);
   return p;
 }
 

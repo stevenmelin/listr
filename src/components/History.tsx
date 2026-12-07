@@ -47,10 +47,10 @@ export default function History({ listings, loading, loadErr, onOpen, onReload }
             <button className="row" onClick={() => onOpen(l)}>
               {l.photo_paths[0] && urls[l.photo_paths[0]] ? <img src={urls[l.photo_paths[0]]} alt="" /> : <div className="thumb-blank">{l.kind === 'book' ? '📖' : '👚'}</div>}
               <div className="row-text">
-                <div className="row-title">{l.title || '(no title)'}</div>
+                <div className="row-title">{l.title || (l.gen_state === 'error' ? '(not written — open to retry)' : '(writing…)')}</div>
                 <div className="muted small">{[priceText(l.price_low, l.price_high), l.details.size, shortDate(l.created_at)].filter(Boolean).join(' · ')}</div>
               </div>
-              <span className={`badge ${l.status}`}>{STATUS_LABEL[l.status]}</span>
+              {l.gen_state === 'working' || l.gen_state === 'uploading' ? <span className="badge">Writing…</span> : l.gen_state === 'error' ? <span className="badge err">Problem</span> : <span className={`badge ${l.status}`}>{STATUS_LABEL[l.status]}</span>}
             </button>
           </li>
         ))}

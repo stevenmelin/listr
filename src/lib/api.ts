@@ -1,6 +1,6 @@
 import { createClient, type Session } from '@supabase/supabase-js';
 import { PHOTO_BUCKET, SUPABASE_KEY, SUPABASE_URL } from '../config.ts';
-import type { Kind, Listing } from '../../supabase/functions/generate/listing.ts';
+import { fullPhotoPath, type Kind } from '../../supabase/functions/generate/listing.ts';
 import type { ListingRow, Status } from './format.ts';
 import type { Photo } from './images.ts';
 
@@ -44,9 +44,14 @@ export async function saveClosingLine(text: string) {
   if (r.error) throw new Error(`Could not save the closing line: ${r.error.message}`);
 }
 
-// ---------- AI ----------
-interface GenBase { notes: string; closing: string }
-async function callGenerate(body: object): Promise<Listing> {
+// ---------- AI (runs on the server in the background; results are written into the listing) ----------
+export type StartResult = 'started' | 'already-working' | 'finished';
+export interface StartBody { mode: 'create'; listing_id: string; kind: Kind | 'auto'; closing: string }
+export interface ReviseBody { mode: 'revise'; listing_id: string; instruction: string; closing: string }
+
+/** Asks the server to write (or update) a listing. Throws the server's real message; a lost connection throws ConnectionLost. */
+export class ConnectionLost extends Error {}
+export async function startWriting(body: StartBody | ReviseBody): Promise<StartResult> {
   const { data } = await sb.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error('You are signed out. Sign in again.');
@@ -58,50 +63,60 @@ async function callGenerate(body: object): Promise<Listing> {
       body: JSON.stringify(body),
     });
   } catch (e) {
-    throw new Error(`No connection to Listr's server: ${e instanceof Error ? e.message : String(e)}`);
+    throw new ConnectionLost(`Lost the connection to Listr's server: ${e instanceof Error ? e.message : String(e)}`);
   }
   const text = await res.text();
-  let j: { listing?: Listing; error?: string; message?: string; msg?: string } = {};
+  let j: { status?: StartResult; error?: string; message?: string; msg?: string } = {};
   try { j = JSON.parse(text); } catch { /* fall through with the raw text */ }
-  if (!res.ok || !j.listing) throw new Error(j.error || j.message || j.msg || `Server error (HTTP ${res.status}): ${text.slice(0, 300) || 'empty reply'}`);
-  return j.listing;
-}
-export function generateListing(photos: Photo[], kind: Kind | 'auto', o: GenBase): Promise<Listing> {
-  return callGenerate({ mode: 'create', images: photos.map((p) => p.ai), kind, notes: o.notes, closing: o.closing });
-}
-export function reviseListing(current: Listing, instruction: string, photos: Photo[], o: GenBase): Promise<Listing> {
-  return callGenerate({ mode: 'revise', current, instruction, images: photos.map((p) => p.ai), notes: o.notes, closing: o.closing });
+  if (!res.ok || !j.status) throw new Error(j.error || j.message || j.msg || `Server error (HTTP ${res.status}): ${text.slice(0, 300) || 'empty reply'}`);
+  return j.status;
 }
 
 // ---------- listings ----------
-const COLS = 'id,user_id,created_at,updated_at,kind,title,description,details,price_low,price_high,price_note,checks,notes,status,photo_paths';
+const COLS = 'id,user_id,created_at,updated_at,kind,title,description,details,price_low,price_high,price_note,checks,notes,status,photo_paths,gen_state,gen_error,gen_started_at,gen_request';
 
 export async function loadListings(): Promise<ListingRow[]> {
   return must(await sb.from('listings').select(COLS).order('created_at', { ascending: false }).limit(1000), 'Could not load your listings') as ListingRow[];
 }
-export async function createListing(l: Listing, notes: string): Promise<ListingRow> {
-  return must(await sb.from('listings').insert({ ...l, notes, status: 'draft' }).select(COLS).single(), 'Could not save the listing') as ListingRow;
+export async function getListing(id: string): Promise<ListingRow | null> {
+  return must(await sb.from('listings').select(COLS).eq('id', id).maybeSingle(), 'Could not check on the listing') as ListingRow | null;
 }
-export type ListingPatch = Partial<Pick<ListingRow, 'kind' | 'title' | 'description' | 'details' | 'price_low' | 'price_high' | 'price_note' | 'checks' | 'notes' | 'status' | 'photo_paths'>>;
+/** An empty listing that the photos are saved into before the server writes it. */
+export async function createDraft(kind: Kind | 'auto', notes: string): Promise<ListingRow> {
+  return must(
+    await sb.from('listings').insert({ kind: kind === 'auto' ? 'other' : kind, notes, status: 'draft', gen_state: 'uploading' }).select(COLS).single(),
+    'Could not start the listing',
+  ) as ListingRow;
+}
+export type ListingPatch = Partial<Pick<ListingRow, 'kind' | 'title' | 'description' | 'details' | 'price_low' | 'price_high' | 'price_note' | 'checks' | 'notes' | 'status' | 'photo_paths' | 'gen_state' | 'gen_error'>>;
 export async function updateListing(id: string, patch: ListingPatch): Promise<ListingRow> {
   return must(await sb.from('listings').update(patch).eq('id', id).select(COLS).single(), 'Could not save your change') as ListingRow;
 }
 export async function deleteListing(row: ListingRow) {
-  if (row.photo_paths.length) must(await sb.storage.from(PHOTO_BUCKET).remove(row.photo_paths), 'Could not delete the photos');
+  if (row.photo_paths.length) must(await sb.storage.from(PHOTO_BUCKET).remove([...row.photo_paths, ...row.photo_paths.map(fullPhotoPath)]), 'Could not delete the photos');
   must(await sb.from('listings').delete().eq('id', row.id), 'Could not delete the listing');
 }
 export async function setStatus(id: string, status: Status) { return updateListing(id, { status }); }
 
-// ---------- photos (small copies kept with the history) ----------
-export async function uploadPhotos(row: ListingRow, photos: Photo[]): Promise<ListingRow> {
+// ---------- photos ----------
+/** Saves photos onto a listing, after the ones it already has: a full-quality copy for the AI and a smaller one to keep. */
+export async function addPhotos(row: ListingRow, photos: Photo[], onProgress?: (done: number) => void): Promise<{ row: ListingRow; paths: string[] }> {
+  const stamp = Date.now();
   const paths: string[] = [];
   for (let i = 0; i < photos.length; i++) {
-    const path = `${row.user_id}/${row.id}/${i + 1}.jpg`;
+    const path = `${row.user_id}/${row.id}/${stamp}-${i + 1}.jpg`;
+    must(await sb.storage.from(PHOTO_BUCKET).upload(fullPhotoPath(path), photos[i].full, { contentType: 'image/jpeg', upsert: true }), `Could not save photo ${i + 1}`);
     must(await sb.storage.from(PHOTO_BUCKET).upload(path, photos[i].thumb, { contentType: 'image/jpeg', upsert: true }), `Could not save photo ${i + 1}`);
     paths.push(path);
+    onProgress?.(i + 1);
   }
-  return updateListing(row.id, { photo_paths: paths });
+  return { row: await updateListing(row.id, { photo_paths: [...row.photo_paths, ...paths] }), paths };
 }
+export async function removePhoto(row: ListingRow, path: string): Promise<ListingRow> {
+  must(await sb.storage.from(PHOTO_BUCKET).remove([path, fullPhotoPath(path)]), 'Could not delete the photo');
+  return updateListing(row.id, { photo_paths: row.photo_paths.filter((p) => p !== path) });
+}
+
 const urlCache = new Map<string, { url: string; until: number }>();
 export async function photoUrls(paths: string[]): Promise<Record<string, string>> {
   const now = Date.now();
