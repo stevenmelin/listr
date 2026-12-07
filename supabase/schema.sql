@@ -93,3 +93,13 @@ create policy "listing photos: add own" on storage.objects for insert to authent
 drop policy if exists "listing photos: delete own" on storage.objects;
 create policy "listing photos: delete own" on storage.objects for delete to authenticated
   using (bucket_id = 'listing-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- Table access for signed-in people (new Supabase projects don't grant this automatically).
+-- Row security above still limits everyone to their own rows.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table public.listings to authenticated;
+grant select, insert on table public.generations to authenticated;
+grant usage, select on sequence public.generations_id_seq to authenticated;
+revoke all on table public.allowed_emails from anon, authenticated;
+revoke all on table public.listings from anon;
+revoke all on table public.generations from anon;

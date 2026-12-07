@@ -8,8 +8,10 @@ export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'listr.auth' },
 });
 
-const must = <T,>(r: { data?: T | null; error: { message: string } | null }, what: string): T => {
-  if (r.error) throw new Error(`${what}: ${r.error.message}`);
+type DbError = { message?: string; code?: string; details?: string; hint?: string };
+const dbErr = (e: DbError) => [e.message, e.code && `code ${e.code}`, e.details, e.hint].filter(Boolean).join(' · ') || 'no details from the server';
+const must = <T,>(r: { data?: T | null; error: DbError | null }, what: string): T => {
+  if (r.error) throw new Error(`${what}: ${dbErr(r.error)}`);
   return r.data as T;
 };
 
@@ -111,6 +113,6 @@ export async function photoUrls(paths: string[]): Promise<Record<string, string>
 export async function usageLast30Days(): Promise<number> {
   const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
   const r = await sb.from('generations').select('id', { count: 'exact', head: true }).gte('created_at', since);
-  if (r.error) throw new Error(`Could not load usage: ${r.error.message}`);
+  if (r.error) throw new Error(`Could not load usage: ${dbErr(r.error)}`);
   return r.count ?? 0;
 }

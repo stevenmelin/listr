@@ -101,7 +101,9 @@ const tables = new Set([...api.matchAll(/\.from\('(\w+)'\)/g), ...fn.matchAll(/\
 for (const t of tables) {
   check(new RegExp(`create table if not exists public\\.${t}\\b`).test(sql), `schema.sql: table ${t} is used but not created`);
   check(new RegExp(`alter table public\\.${t} enable row level security`).test(sql), `schema.sql: row security not enabled on ${t}`);
+  check(new RegExp(`grant [a-z, ]+ on table public\\.${t} to authenticated`).test(sql), `schema.sql: signed-in users are never granted access to ${t} (new Supabase projects don't grant it automatically)`);
 }
+check(/const dbErr = /.test(fn) && /const dbErr = /.test(api) && !/\$\{\w+Err\.message\}/.test(fn), 'database errors must be spelled out with dbErr() (count/HEAD errors have empty messages)');
 for (const m of new Set([...api.matchAll(/\.rpc\('(\w+)'/g), ...fn.matchAll(/\.rpc\('(\w+)'/g)].map((x) => x[1])))
   check(new RegExp(`create or replace function public\\.${m}\\(`).test(sql), `schema.sql: function ${m}() is called but not created`);
 const listingsDef = sql.slice(sql.indexOf('public.listings ('), sql.indexOf(');', sql.indexOf('public.listings (')));

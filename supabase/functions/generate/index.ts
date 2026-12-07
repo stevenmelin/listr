@@ -11,6 +11,9 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 const fail = (status: number, error: string) => json({ error }, status);
+// Supabase errors on HEAD/count requests can have an empty message; spell out everything they carry.
+const dbErr = (e: { message?: string; code?: string; details?: string; hint?: string }) =>
+  [e.message, e.code && `code ${e.code}`, e.details, e.hint].filter(Boolean).join(' · ') || 'no details (often a missing table permission)';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -27,12 +30,12 @@ Deno.serve(async (req) => {
   const email = userData.user.email ?? '(no email)';
 
   const { data: allowed, error: allowErr } = await db.rpc('is_allowed');
-  if (allowErr) return fail(500, `Could not check approval: ${allowErr.message}`);
+  if (allowErr) return fail(500, `Could not check approval: ${dbErr(allowErr)}`);
   if (!allowed) return fail(403, `The account ${email} isn't approved to use Listr yet. Ask Steven to add it to the allowed_emails table in Supabase.`);
 
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const { count, error: countErr } = await db.from('generations').select('id', { count: 'exact', head: true }).gte('created_at', since);
-  if (countErr) return fail(500, `Could not check the daily limit: ${countErr.message}`);
+  if (countErr) return fail(500, `Could not check the daily limit: ${dbErr(countErr)}`);
   if ((count ?? 0) >= DAILY_LIMIT) return fail(429, `Daily safety limit reached (${DAILY_LIMIT} listings in 24 hours). Try again later.`);
 
   let body: ReturnType<typeof validateRequest>;
@@ -76,7 +79,7 @@ Deno.serve(async (req) => {
 
   const usage = (parsed as { usage?: { input_tokens?: number; output_tokens?: number } }).usage ?? {};
   const { error: logErr } = await db.from('generations').insert({ model, input_tokens: usage.input_tokens ?? 0, output_tokens: usage.output_tokens ?? 0 });
-  if (logErr) console.error('Could not log usage:', logErr.message); // the listing is still good; don't throw it away
+  if (logErr) console.error('Could not log usage:', dbErr(logErr)); // the listing is still good; don't throw it away
 
   return json({ listing, model });
 });
