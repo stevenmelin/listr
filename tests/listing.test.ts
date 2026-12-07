@@ -31,7 +31,8 @@ test('prompt carries her style examples and the closing line', () => {
   const p = systemPrompt('Smoke-free home!');
   assert.match(p, /She & Sky Magenta Pink 3\/4 Sleeve Blouse/);
   assert.match(p, /✨/);
-  assert.match(p, /Smoke-free home!$/);
+  assert.match(p, /Smoke-free home!\n/);
+  assert.match(p, /ALWAYS deliver the listing by calling the save_listing tool/);
   assert.equal(systemPrompt('   ').includes('closing line'), false);
   for (const c of VINTED_CONDITIONS) assert.ok(p.includes(c), `prompt lists condition ${c}`);
 });
@@ -59,6 +60,6 @@ test('cleanListing drops junk values, fixes swapped prices, keeps only real cond
 test('listingFromResponse finds the tool call or explains why not', () => {
   const ok = listingFromResponse({ content: [{ type: 'text', text: 'hi' }, { type: 'tool_use', name: 'save_listing', input: { kind: 'book', title: 'T', description: 'D', details: {} } }] });
   assert.equal(ok.kind, 'book');
-  assert.throws(() => listingFromResponse({ content: [{ type: 'text' }], stop_reason: 'max_tokens' }), /max_tokens/);
+  assert.throws(() => listingFromResponse({ content: [{ type: 'text', text: 'Here you go' }], stop_reason: 'end_turn' }), /end_turn.*It said: Here you go/);
   assert.throws(() => listingFromResponse({ content: [{ type: 'tool_use', name: 'save_listing', input: { title: '' } }] }), /empty title/);
 });

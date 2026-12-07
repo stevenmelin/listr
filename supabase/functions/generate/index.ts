@@ -56,10 +56,10 @@ Deno.serve(async (req) => {
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
         model,
-        max_tokens: 2000,
+        max_tokens: 8000, // room for the model's own thinking before it answers; only what's used is billed
         system: systemPrompt(body.closing),
         tools: [LISTING_TOOL],
-        tool_choice: { type: 'tool', name: LISTING_TOOL.name },
+        tool_choice: { type: 'auto' }, // newer models refuse forced tool use; the prompt requires the save_listing call
         messages: [{ role: 'user', content: userContent(body) }],
       }),
     });

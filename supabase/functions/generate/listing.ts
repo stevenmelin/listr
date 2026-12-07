@@ -78,9 +78,12 @@ Details (these fill the Vinted form)
 Price
 - A realistic Vinted US resale range in whole dollars for this exact item in this condition (Vinted shoppers expect thrift-level prices; new-with-tags and premium brands sell higher). Give price_low and price_high and one short sentence in price_note explaining it.`;
 
+const FINISH = 'ALWAYS deliver the listing by calling the save_listing tool exactly once. Do not write the listing as a normal message, and do not ask questions: if something is unclear, make your best call and add it to "checks".';
+
 export function systemPrompt(closing: string): string {
   const c = closing.trim();
-  return c ? `${STYLE}\n\nHer closing line: end every description with this exact line on its own, after a blank line:\n${c}` : STYLE;
+  const base = c ? `${STYLE}\n\nHer closing line: end every description with this exact line on its own, after a blank line:\n${c}` : STYLE;
+  return `${base}\n\n${FINISH}`;
 }
 
 export const LISTING_TOOL = {
@@ -207,7 +210,10 @@ export function cleanListing(raw: unknown): Listing {
 export function listingFromResponse(resp: unknown): Listing {
   const r = resp as { content?: Array<{ type: string; name?: string; input?: unknown }>; stop_reason?: string };
   const call = r?.content?.find((c) => c.type === 'tool_use' && c.name === LISTING_TOOL.name);
-  if (!call) throw new Error(`Claude did not return a listing (stop_reason: ${r?.stop_reason ?? 'unknown'}).`);
+  if (!call) {
+    const said = (r?.content ?? []).filter((c) => c.type === 'text').map((c) => (c as { text?: string }).text ?? '').join(' ').trim();
+    throw new Error(`Claude did not return a listing (stop_reason: ${r?.stop_reason ?? 'unknown'})${said ? `. It said: ${said.slice(0, 300)}` : ''}`);
+  }
   const l = cleanListing(call.input);
   if (!l.title || !l.description) throw new Error('Claude returned an empty title or description.');
   return l;

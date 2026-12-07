@@ -125,7 +125,9 @@ check(/\$\{row\.user_id\}\/\$\{row\.id\}\//.test(api), 'photos must be uploaded 
 check(fn.includes("Deno.env.get('ANTHROPIC_API_KEY')"), 'edge function must read the key from the ANTHROPIC_API_KEY secret');
 check(/rpc\('is_allowed'\)/.test(fn) && /fail\(403/.test(fn), 'edge function must refuse accounts that are not approved');
 check(/DAILY_LIMIT/.test(fn) && /fail\(429/.test(fn), 'edge function must enforce the daily limit');
-check(/tool_choice: \{ type: 'tool', name: LISTING_TOOL\.name \}/.test(fn), 'edge function must force the save_listing tool (structured output)');
+check(!/tool_choice: \{ type: '(tool|any)'/.test(fn), "edge function must not force tool_choice 'tool'/'any' (current Claude models reject it with HTTP 400)");
+check(/tools: \[LISTING_TOOL\]/.test(fn) && /ALWAYS deliver the listing by calling the save_listing tool/.test(listingTs), 'edge function must offer save_listing and the prompt must require calling it');
+check(/max_tokens: (\d{4,})/.test(fn) && Number(fn.match(/max_tokens: (\d+)/)[1]) >= 4000, 'max_tokens must leave room for model thinking (>= 4000)');
 check(/Claude API error \(HTTP/.test(fn) && /m\?\.message/.test(fn), 'edge function must pass the real Claude API error back');
 check(/j\.error \|\| j\.message/.test(api), 'app must show the server\'s real error message');
 check(/'Access-Control-Allow-Origin': '\*'/.test(fn) && /req\.method === 'OPTIONS'/.test(fn), 'edge function must answer CORS (browser and app:// origins)');
